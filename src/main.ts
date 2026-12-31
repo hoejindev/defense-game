@@ -2,37 +2,21 @@ import Phaser from 'phaser';
 import mapImage from './assets/map';
 import warriorSheet from './assets/warrior-sheet';
 
-// 디펜스 게임 프로토타입 (임시 도형 버전)
-// - 몬스터가 구불구불한 길을 따라 이동
-// - 화면 아래 카드 3장을 끌어다 길 바로 옆에 놓으면 캐릭터 배치
-// 기획: 노션 "디펜스 게임 기획서" (시작 골드 500, 전사 100 / 궁수 200 / 마법사 300)
+// 디펜스 게임 프로토타입
+// - 피클 쿼터뷰 맵 + 전사 8방향 그림, 궁수·마법사·몬스터는 임시 도형
+// - 10웨이브 + 웨이브마다 보스, 캐릭터 업그레이드 3단계, 승리/패배 화면
+// 기획: 노션 "디펜스 게임 기획서"
 
 const W = 960;
 const H = 640;
-const FIELD_H = 520; // 카드 영역 위쪽
+const FIELD_H = 520;
+const TOTAL_WAVES = 10;
 
-// 길 중심선 좌표 (피클 쿼터뷰 맵 그림에 맞춤, 왼쪽 아래에서 성문까지)
 const PATH_POINTS: Array<[number, number]> = [
-  [-40, 433],
-  [96, 406],
-  [230, 373],
-  [365, 368],
-  [480, 390],
-  [557, 427],
-  [614, 368],
-  [605, 292],
-  [528, 244],
-  [413, 211],
-  [326, 168],
-  [346, 114],
-  [461, 87],
-  [614, 93],
-  [749, 130],
-  [864, 125],
-  [900, 125],
+  [-40, 433], [96, 406], [230, 373], [365, 368], [480, 390], [557, 427],
+  [614, 368], [605, 292], [528, 244], [413, 211], [326, 168], [346, 114],
+  [461, 87], [614, 93], [749, 130], [864, 125], [900, 125],
 ];
-
-// 곡선으로 부드럽게 이은 길 (몬스터 이동과 배치 거리 계산에 사용)
 const PATH_CURVE_POINTS = new Phaser.Curves.Spline(
   PATH_POINTS.map(([x, y]) => new Phaser.Math.Vector2(x, y)),
 ).getPoints(220);
@@ -49,21 +33,48 @@ interface CardDef {
   fireRateMs: number;
   projectileSpeed: number;
   splash: number;
-  slowMs: number;
 }
 
 const CARDS: CardDef[] = [
-  { kind: 'warrior', name: '전사', cost: 100, color: 0xe05252, range: 115, damage: 34, fireRateMs: 800, projectileSpeed: 520, splash: 0, slowMs: 0 },
-  { kind: 'archer', name: '궁수', cost: 200, color: 0x4caf7d, range: 195, damage: 13, fireRateMs: 350, projectileSpeed: 640, splash: 0, slowMs: 0 },
-  { kind: 'mage', name: '마법사', cost: 300, color: 0x7a5fd0, range: 155, damage: 48, fireRateMs: 1600, projectileSpeed: 420, splash: 62, slowMs: 1200 },
+  { kind: 'warrior', name: '전사', cost: 100, color: 0xe05252, range: 115, damage: 34, fireRateMs: 800, projectileSpeed: 520, splash: 0 },
+  { kind: 'archer', name: '궁수', cost: 200, color: 0x4caf7d, range: 195, damage: 13, fireRateMs: 350, projectileSpeed: 640, splash: 0 },
+  { kind: 'mage', name: '마법사', cost: 300, color: 0x7a5fd0, range: 155, damage: 48, fireRateMs: 1600, projectileSpeed: 420, splash: 62 },
 ];
+
+// 업그레이드: 비용은 카드값의 2배씩 (2단계 2배, 3단계 4배)
+// 효과는 기획서대로 누적
+interface TowerStats { damage: number; range: number; fireRateMs: number; slowMs: number }
+function towerStats(def: CardDef, level: number): TowerStats {
+  let damage = def.damage;
+  let range = def.range;
+  let fireRateMs = def.fireRateMs;
+  let slowMs = 0;
+  if (level >= 2) {
+    if (def.kind === 'warrior') damage *= 2;
+    if (def.kind === 'archer') { damage *= 1.5; fireRateMs /= 1.5; }
+    if (def.kind === 'mage') { damage *= 1.5; slowMs = 1200; }
+  }
+  if (level >= 3) {
+    if (def.kind === 'warrior') { damage *= 1.5; range *= 1.5; }
+    if (def.kind === 'archer') damage *= 2;
+    if (def.kind === 'mage') { damage *= 1.5; fireRateMs /= 1.5; }
+  }
+  return { damage, range, fireRateMs, slowMs };
+}
+function upgradeCost(def: CardDef, currentLevel: number): number {
+  return def.cost * (currentLevel === 1 ? 2 : 4);
+}
 
 interface Monster {
   container: Phaser.GameObjects.Container;
   hpBar: Phaser.GameObjects.Graphics;
+  radius: number;
   hp: number;
   maxHp: number;
   speed: number;
+  reward: number;
+  livesDamage: number;
+  isBoss: boolean;
   segment: number;
   slowUntil: number;
   alive: boolean;
@@ -71,16 +82,22 @@ interface Monster {
 
 interface Tower {
   def: CardDef;
+  level: number;
   x: number;
   y: number;
   nextShotAt: number;
+  container: Phaser.GameObjects.Container;
   sprite: Phaser.GameObjects.Sprite | null;
+  levelText: Phaser.GameObjects.Text;
 }
 
 interface Projectile {
   circle: Phaser.GameObjects.Arc;
   target: Monster;
-  def: CardDef;
+  damage: number;
+  splash: number;
+  slowMs: number;
+  speed: number;
 }
 
 function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -89,9 +106,7 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
   const lenSq = dx * dx + dy * dy;
   let t = lenSq === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / lenSq;
   t = Phaser.Math.Clamp(t, 0, 1);
-  const cx = ax + t * dx;
-  const cy = ay + t * dy;
-  return Math.hypot(px - cx, py - cy);
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
 function distToPath(x: number, y: number): number {
@@ -104,26 +119,55 @@ function distToPath(x: number, y: number): number {
   return best;
 }
 
-// 전사 8방향 프레임: 시트 순서 S, SW, W, NW, N, NE, E, SE
 function warriorFrameForAngle(angleRad: number): number {
-  const deg = Phaser.Math.RadToDeg(angleRad); // E=0, S=90, W=180, N=-90
+  const deg = Phaser.Math.RadToDeg(angleRad);
   const order = [6, 7, 0, 1, 2, 3, 4, 5]; // E, SE, S, SW, W, NW, N, NE
   const sector = Math.round(deg / 45);
   return order[((sector % 8) + 8) % 8];
 }
 
+// 웨이브 구성: 몬스터 수와 레벨 비율
+function waveComposition(wave: number): number[] {
+  const count = 6 + wave * 2;
+  const levels: number[] = [];
+  for (let i = 0; i < count; i++) {
+    let level = 1;
+    if (wave >= 4 && i % 5 === 4) level = 3;
+    else if (wave >= 2 && i % 3 === 2) level = 2;
+    levels.push(level);
+  }
+  return levels;
+}
+
+const MONSTER_STATS = [
+  { hp: 90, speed: 62, radius: 20, color: 0x9be15d, reward: 50 }, // 1레벨 보통
+  { hp: 70, speed: 108, radius: 18, color: 0x8d9db6, reward: 100 }, // 2레벨 빠름
+  { hp: 300, speed: 42, radius: 27, color: 0x9a8f85, reward: 150 }, // 3레벨 단단함
+];
+const BOSS_TYPES = [
+  { name: '슬라임 킹', color: 0x5da83e },
+  { name: '늑대 대장', color: 0x5a6b8a },
+  { name: '골렘 거인', color: 0x6e6259 },
+];
+
 class DefenseScene extends Phaser.Scene {
   private gold = 500;
   private lives = 10;
   private kills = 0;
+  private wave = 0;
+  private waveActive = false;
+  private spawnQueue: Array<{ level: number; boss: boolean }> = [];
+  private spawnTimer = 0;
   private monsters: Monster[] = [];
   private towers: Tower[] = [];
   private projectiles: Projectile[] = [];
   private hudText!: Phaser.GameObjects.Text;
   private messageText!: Phaser.GameObjects.Text;
+  private waveButton!: Phaser.GameObjects.Container;
+  private waveButtonText!: Phaser.GameObjects.Text;
   private cardContainers: Phaser.GameObjects.Container[] = [];
-  private spawnTimer = 0;
-  private spawned = 0;
+  private selectedTower: Tower | null = null;
+  private upgradePanel: Phaser.GameObjects.Container | null = null;
   private gameOver = false;
 
   constructor() {
@@ -136,13 +180,38 @@ class DefenseScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.drawField();
+    // 재시작 시 상태 초기화
+    this.gold = 500;
+    this.lives = 10;
+    this.kills = 0;
+    this.wave = 0;
+    this.waveActive = false;
+    this.spawnQueue = [];
+    this.monsters = [];
+    this.towers = [];
+    this.projectiles = [];
+    this.cardContainers = [];
+    this.selectedTower = null;
+    this.upgradePanel = null;
+    this.gameOver = false;
+
+    this.add.image(W / 2, FIELD_H / 2, 'map').setDisplaySize(W, 540).setDepth(0);
+    this.add
+      .text(10, FIELD_H - 34, '몬스터 출발 →', { fontSize: '15px', color: '#5a3a1a', fontStyle: 'bold' })
+      .setShadow(1, 1, '#ffffff', 2)
+      .setDepth(5);
+    const g = this.add.graphics().setDepth(4);
+    g.fillStyle(0x2e4028, 1);
+    g.fillRect(0, FIELD_H, W, H - FIELD_H);
+    g.lineStyle(3, 0x1d2b1f, 1);
+    g.lineBetween(0, FIELD_H, W, FIELD_H);
+
     this.hudText = this.add
       .text(16, 12, '', { fontSize: '22px', color: '#ffffff', fontStyle: 'bold' })
       .setShadow(1, 1, '#000000', 2)
       .setDepth(100);
     this.messageText = this.add
-      .text(W / 2, 44, '카드를 끌어다 길 바로 옆에 놓으세요', {
+      .text(W / 2, 44, '카드를 끌어 배치하고 웨이브를 시작하세요', {
         fontSize: '19px',
         color: '#fff8d6',
         fontStyle: 'bold',
@@ -150,33 +219,45 @@ class DefenseScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setShadow(1, 1, '#000000', 2)
       .setDepth(100);
+
     this.createCards();
+    this.createWaveButton();
     this.updateHud();
-    // 자동 테스트용 상태 노출
     (window as unknown as { __defense: DefenseScene }).__defense = this;
   }
 
-  private drawField(): void {
-    // 피클 쿼터뷰 맵 (960x540 그림을 필드 높이에 맞춰 위아래 살짝 잘라 표시)
-    this.add.image(W / 2, FIELD_H / 2, 'map').setDisplaySize(W, 540).setDepth(0);
-    this.add
-      .text(10, FIELD_H - 34, '몬스터 출발 →', { fontSize: '15px', color: '#5a3a1a', fontStyle: 'bold' })
-      .setShadow(1, 1, '#ffffff', 2)
-      .setDepth(5);
-    // 카드 영역 배경
-    const g = this.add.graphics().setDepth(4);
-    g.fillStyle(0x2e4028, 1);
-    g.fillRect(0, FIELD_H, W, H - FIELD_H);
-    g.lineStyle(3, 0x1d2b1f, 1);
-    g.lineBetween(0, FIELD_H, W, FIELD_H);
+  private createWaveButton(): void {
+    const bg = this.add.rectangle(0, 0, 190, 52, 0xe07b39).setStrokeStyle(3, 0xffffff);
+    this.waveButtonText = this.add
+      .text(0, 0, '웨이브 1 시작', { fontSize: '21px', color: '#ffffff', fontStyle: 'bold' })
+      .setOrigin(0.5);
+    this.waveButton = this.add
+      .container(W - 112, 44, [bg, this.waveButtonText])
+      .setDepth(110)
+      .setSize(190, 52)
+      .setInteractive({ useHandCursor: true });
+    this.waveButton.on('pointerdown', () => this.startWave());
+  }
+
+  private startWave(): void {
+    if (this.gameOver || this.waveActive || this.wave >= TOTAL_WAVES) return;
+    this.wave += 1;
+    this.waveActive = true;
+    this.spawnQueue = waveComposition(this.wave).map((level) => ({ level, boss: false }));
+    this.spawnQueue.push({ level: 0, boss: true });
+    this.spawnTimer = 0;
+    this.waveButton.setAlpha(0.45);
+    this.waveButtonText.setText(`웨이브 ${this.wave} 진행 중`);
+    const boss = BOSS_TYPES[(this.wave - 1) % 3];
+    this.flashMessage(`웨이브 ${this.wave} 시작! 마지막에 보스 ${boss.name} 등장`);
+    this.updateHud();
   }
 
   private createCards(): void {
     CARDS.forEach((def, i) => {
       const x = 210 + i * 270;
       const y = FIELD_H + 60;
-      const card = this.makeCardVisual(def, 0, 0);
-      const container = this.add.container(x, y, card).setDepth(50);
+      const container = this.add.container(x, y, this.makeCardVisual(def)).setDepth(50);
       container.setSize(170, 100);
       container.setInteractive({ draggable: true, useHandCursor: true });
       container.setData('def', def);
@@ -189,37 +270,30 @@ class DefenseScene extends Phaser.Scene {
     let ghost: Phaser.GameObjects.Container | null = null;
     let ring: Phaser.GameObjects.Arc | null = null;
 
-    this.input.on('dragstart', (_pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.Container) => {
+    this.input.on('dragstart', (_p: Phaser.Input.Pointer, obj: Phaser.GameObjects.Container) => {
       const def = obj.getData('def') as CardDef;
       if (this.gameOver || this.gold < def.cost) {
-        this.flashMessage(this.gameOver ? '게임이 끝났어요. 새로고침해 주세요' : '골드가 부족해요');
+        this.flashMessage(this.gameOver ? '게임이 끝났어요' : '골드가 부족해 카드가 꺼져 있어요');
         return;
       }
+      this.closeUpgradePanel();
       ghost = this.add.container(obj.x, obj.y, this.makeUnitVisual(def)).setDepth(60);
       ring = this.add.circle(obj.x, obj.y, def.range).setStrokeStyle(2, 0xffffff, 0.7).setDepth(55);
     });
-
-    this.input.on(
-      'drag',
-      (_pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.Container, dragX: number, dragY: number) => {
-        if (!ghost || !ring) return;
-        ghost.setPosition(dragX, dragY);
-        ring.setPosition(dragX, dragY);
-        const ok = this.canPlace(dragX, dragY);
-        ring.setStrokeStyle(3, ok ? 0x7dff7a : 0xff5a5a, 0.95);
-        ghost.setAlpha(ok ? 1 : 0.55);
-      },
-    );
-
-    this.input.on('dragend', (_pointer: Phaser.Input.Pointer, obj: Phaser.GameObjects.Container) => {
+    this.input.on('drag', (_p: Phaser.Input.Pointer, _o: Phaser.GameObjects.Container, dragX: number, dragY: number) => {
+      if (!ghost || !ring) return;
+      ghost.setPosition(dragX, dragY);
+      ring.setPosition(dragX, dragY);
+      const ok = this.canPlace(dragX, dragY);
+      ring.setStrokeStyle(3, ok ? 0x7dff7a : 0xff5a5a, 0.95);
+      ghost.setAlpha(ok ? 1 : 0.55);
+    });
+    this.input.on('dragend', (_p: Phaser.Input.Pointer, obj: Phaser.GameObjects.Container) => {
       const def = obj.getData('def') as CardDef;
       if (ghost && ring) {
         const { x, y } = ghost;
-        if (this.canPlace(x, y) && this.gold >= def.cost) {
-          this.placeTower(def, x, y);
-        } else if (y < FIELD_H) {
-          this.flashMessage('길 바로 옆 빈 자리에 놓아 주세요');
-        }
+        if (this.canPlace(x, y) && this.gold >= def.cost) this.placeTower(def, x, y);
+        else if (y < FIELD_H) this.flashMessage('길 바로 옆 빈 자리에 놓아 주세요');
         ghost.destroy();
         ring.destroy();
         ghost = null;
@@ -229,36 +303,19 @@ class DefenseScene extends Phaser.Scene {
     });
   }
 
-  private makeCardVisual(def: CardDef, x: number, y: number): Phaser.GameObjects.GameObject[] {
-    const bg = this.add
-      .rectangle(x, y, 170, 100, 0xf7ecd2)
-      .setStrokeStyle(3, def.color)
-      .setName('bg');
+  private makeCardVisual(def: CardDef): Phaser.GameObjects.GameObject[] {
+    const bg = this.add.rectangle(0, 0, 170, 100, 0xf7ecd2).setStrokeStyle(3, def.color).setName('bg');
     const body =
       def.kind === 'warrior'
-        ? this.add.sprite(x - 42, y - 4, 'warrior', 0).setDisplaySize(72, 72)
-        : this.add.circle(x - 42, y - 6, 24, def.color).setStrokeStyle(3, 0xffffff);
+        ? this.add.sprite(-42, -4, 'warrior', 0).setDisplaySize(72, 72)
+        : this.add.circle(-42, -6, 24, def.color).setStrokeStyle(3, 0xffffff);
     const face =
       def.kind === 'warrior'
-        ? this.add.text(x - 42, y - 6, '', { fontSize: '1px' })
-        : this.add
-            .text(x - 42, y - 6, def.name[0], {
-              fontSize: '22px',
-              color: '#ffffff',
-              fontStyle: 'bold',
-            })
-            .setOrigin(0.5);
-    const name = this.add.text(x + 2, y - 34, def.name, {
-      fontSize: '24px',
-      color: '#333333',
-      fontStyle: 'bold',
-    });
-    const cost = this.add.text(x + 2, y + 2, `${def.cost} 골드`, {
-      fontSize: '19px',
-      color: '#8a6d1f',
-      fontStyle: 'bold',
-    });
-    const hint = this.add.text(x, y + 36, '끌어서 배치', { fontSize: '14px', color: '#777777' }).setOrigin(0.5);
+        ? this.add.text(-42, -6, '', { fontSize: '1px' })
+        : this.add.text(-42, -6, def.name[0], { fontSize: '22px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5);
+    const name = this.add.text(2, -34, def.name, { fontSize: '24px', color: '#333333', fontStyle: 'bold' });
+    const cost = this.add.text(2, 2, `${def.cost} 골드`, { fontSize: '19px', color: '#8a6d1f', fontStyle: 'bold' });
+    const hint = this.add.text(0, 36, '끌어서 배치', { fontSize: '14px', color: '#777777' }).setOrigin(0.5);
     return [bg, body, face, name, cost, hint];
   }
 
@@ -269,82 +326,158 @@ class DefenseScene extends Phaser.Scene {
       return [shadow, sprite];
     }
     const body = this.add.circle(0, 0, 26, def.color).setStrokeStyle(3, 0xffffff);
-    const face = this.add
-      .text(0, 0, def.name[0], { fontSize: '24px', color: '#ffffff', fontStyle: 'bold' })
-      .setOrigin(0.5);
+    const face = this.add.text(0, 0, def.name[0], { fontSize: '24px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5);
     return [shadow, body, face];
   }
 
   private canPlace(x: number, y: number): boolean {
     if (x < 34 || x > W - 34 || y < 34 || y > FIELD_H - 30) return false;
     const d = distToPath(x, y);
-    // 길 바로 옆: 길 가장자리(중심선에서 36) 밖, 너무 멀지 않게
     if (d < 44 || d > 125) return false;
     return this.towers.every((t) => Math.hypot(t.x - x, t.y - y) > 58);
   }
 
   private placeTower(def: CardDef, x: number, y: number): void {
     this.gold -= def.cost;
-    const unit = this.add.container(x, y, this.makeUnitVisual(def)).setDepth(20 + y / 10);
+    const levelText = this.add
+      .text(0, 26, '★1', { fontSize: '15px', color: '#ffe066', fontStyle: 'bold' })
+      .setOrigin(0.5)
+      .setShadow(1, 1, '#000000', 2);
+    const unit = this.add
+      .container(x, y, [...this.makeUnitVisual(def), levelText])
+      .setDepth(20 + y / 10)
+      .setSize(64, 84)
+      .setInteractive({ useHandCursor: true });
     unit.setScale(0.6);
     this.tweens.add({ targets: unit, scale: 1, duration: 160, ease: 'Back.easeOut' });
     const sprite = unit.getByName('unitSprite') as Phaser.GameObjects.Sprite | null;
-    this.towers.push({ def, x, y, nextShotAt: 0, sprite });
-    this.flashMessage(`${def.name} 배치 완료!`);
+    const tower: Tower = { def, level: 1, x, y, nextShotAt: 0, container: unit, sprite, levelText };
+    unit.on('pointerdown', () => this.openUpgradePanel(tower));
+    this.towers.push(tower);
+    this.flashMessage(`${def.name} 배치 완료! 눌러서 업그레이드할 수 있어요`);
     this.updateHud();
   }
 
-  private spawnMonster(): void {
-    this.spawned += 1;
-    const level = this.spawned % 7 === 0 ? 3 : this.spawned % 3 === 0 ? 2 : 1;
-    const stats = [
-      { hp: 90, speed: 62, radius: 20, color: 0x9be15d }, // 슬라임(가정)
-      { hp: 70, speed: 105, radius: 18, color: 0x8d9db6 }, // 늑대(가정)
-      { hp: 260, speed: 42, radius: 27, color: 0x9a8f85 }, // 골렘(가정)
-    ][level - 1];
-    const [sx, sy] = PATH_POINTS[0];
-    const body = this.add.circle(0, 0, stats.radius, stats.color).setStrokeStyle(3, 0x3a4a2a);
-    const eyeL = this.add.circle(-7, -4, 3.5, 0x222222);
-    const eyeR = this.add.circle(7, -4, 3.5, 0x222222);
-    const mouth = this.add.arc(0, 5, 7, 15, 165, false).setStrokeStyle(2.5, 0x222222);
-    const hpBar = this.add.graphics();
-    const container = this.add
-      .container(sx, sy, [body, eyeL, eyeR, mouth, hpBar])
-      .setDepth(30);
-    const monster: Monster = {
-      container,
-      hpBar,
-      hp: stats.hp,
-      maxHp: stats.hp,
-      speed: stats.speed,
-      segment: 0,
-      slowUntil: 0,
-      alive: true,
-    };
-    this.drawHpBar(monster, stats.radius);
-    this.monsters.push(monster);
+  private openUpgradePanel(tower: Tower): void {
+    this.closeUpgradePanel();
+    this.selectedTower = tower;
+    const stats = towerStats(tower.def, tower.level);
+    const maxed = tower.level >= 3;
+    const cost = maxed ? 0 : upgradeCost(tower.def, tower.level);
+    const ring = this.add.circle(0, 0, stats.range).setStrokeStyle(2, 0xffffff, 0.55);
+    const panelY = tower.y > 300 ? -118 : 118;
+    const bg = this.add.rectangle(0, panelY, 230, 92, 0x222222, 0.92).setStrokeStyle(2, 0xffe066);
+    const title = this.add
+      .text(0, panelY - 30, `${tower.def.name} ${tower.level}단계`, {
+        fontSize: '19px', color: '#ffffff', fontStyle: 'bold',
+      })
+      .setOrigin(0.5);
+    const info = this.add
+      .text(0, panelY - 4, `공격력 ${Math.round(stats.damage)} · 사거리 ${Math.round(stats.range)}`, {
+        fontSize: '15px', color: '#cccccc',
+      })
+      .setOrigin(0.5);
+    const buttonBg = this.add
+      .rectangle(0, panelY + 28, 190, 34, maxed ? 0x555555 : this.gold >= cost ? 0xe07b39 : 0x777777)
+      .setInteractive({ useHandCursor: true });
+    const buttonText = this.add
+      .text(0, panelY + 28, maxed ? '최고 단계' : `${tower.level + 1}단계로 · ${cost} 골드`, {
+        fontSize: '17px', color: '#ffffff', fontStyle: 'bold',
+      })
+      .setOrigin(0.5);
+    buttonBg.on('pointerdown', () => {
+      if (maxed) return;
+      if (this.gold < cost) {
+        this.flashMessage('골드가 부족해요');
+        return;
+      }
+      this.gold -= cost;
+      tower.level += 1;
+      tower.levelText.setText(`★${tower.level}`);
+      if (tower.sprite) tower.sprite.setDisplaySize(84 + tower.level * 8, 84 + tower.level * 8);
+      this.flashMessage(`${tower.def.name} ${tower.level}단계 업그레이드 완료!`);
+      this.updateHud();
+      this.openUpgradePanel(tower);
+    });
+    this.upgradePanel = this.add
+      .container(tower.x, tower.y, [ring, bg, title, info, buttonBg, buttonText])
+      .setDepth(150);
   }
 
-  private drawHpBar(m: Monster, radius = 20): void {
-    const w = radius * 2;
+  private closeUpgradePanel(): void {
+    this.upgradePanel?.destroy();
+    this.upgradePanel = null;
+    this.selectedTower = null;
+  }
+
+  private spawnMonster(level: number, boss: boolean): void {
+    const hpScale = 1 + (this.wave - 1) * 0.28;
+    let hp: number, speed: number, radius: number, color: number, reward: number, livesDamage = 1;
+    if (boss) {
+      const type = BOSS_TYPES[(this.wave - 1) % 3];
+      hp = Math.round(750 * Math.pow(1.5, this.wave - 1));
+      speed = 30;
+      radius = 32 + this.wave * 2;
+      color = type.color;
+      reward = 500;
+      livesDamage = 3;
+    } else {
+      const s = MONSTER_STATS[level - 1];
+      hp = Math.round(s.hp * hpScale);
+      speed = s.speed;
+      radius = s.radius;
+      color = s.color;
+      reward = s.reward;
+    }
+    const [sx, sy] = PATH_POINTS[0];
+    const body = this.add
+      .circle(0, 0, radius, color)
+      .setStrokeStyle(boss ? 5 : 3, boss ? 0xffd24a : 0x3a4a2a);
+    const eyeL = this.add.circle(-radius * 0.35, -radius * 0.2, boss ? 5 : 3.5, 0x222222);
+    const eyeR = this.add.circle(radius * 0.35, -radius * 0.2, boss ? 5 : 3.5, 0x222222);
+    const mouth = this.add.arc(0, radius * 0.25, radius * 0.35, 15, 165, false).setStrokeStyle(2.5, 0x222222);
+    const parts: Phaser.GameObjects.GameObject[] = [body, eyeL, eyeR, mouth];
+    if (boss) {
+      const crown = this.add
+        .text(0, -radius - 16, '👑', { fontSize: '26px' })
+        .setOrigin(0.5);
+      parts.push(crown);
+    }
+    const hpBar = this.add.graphics();
+    parts.push(hpBar);
+    const container = this.add.container(sx, sy, parts).setDepth(30);
+    const monster: Monster = {
+      container, hpBar, radius, hp, maxHp: hp, speed, reward, livesDamage,
+      isBoss: boss, segment: 0, slowUntil: 0, alive: true,
+    };
+    this.drawHpBar(monster);
+    this.monsters.push(monster);
+    if (boss) this.flashMessage(`보스 ${BOSS_TYPES[(this.wave - 1) % 3].name} 등장!`);
+  }
+
+  private drawHpBar(m: Monster): void {
+    const w = m.radius * 2;
+    const y = -m.radius - (m.isBoss ? 30 : 14);
     m.hpBar.clear();
     m.hpBar.fillStyle(0x333333, 0.8);
-    m.hpBar.fillRect(-w / 2, -radius - 14, w, 6);
-    m.hpBar.fillStyle(0x63d95e, 1);
-    m.hpBar.fillRect(-w / 2, -radius - 14, (w * Math.max(m.hp, 0)) / m.maxHp, 6);
+    m.hpBar.fillRect(-w / 2, y, w, 6);
+    m.hpBar.fillStyle(m.isBoss ? 0xff5a5a : 0x63d95e, 1);
+    m.hpBar.fillRect(-w / 2, y, (w * Math.max(m.hp, 0)) / m.maxHp, 6);
   }
 
   update(time: number, deltaMs: number): void {
     if (this.gameOver) return;
     const dt = deltaMs / 1000;
 
-    this.spawnTimer -= deltaMs;
-    if (this.spawnTimer <= 0) {
-      this.spawnMonster();
-      this.spawnTimer = 1700;
+    if (this.waveActive && this.spawnQueue.length > 0) {
+      this.spawnTimer -= deltaMs;
+      if (this.spawnTimer <= 0) {
+        const next = this.spawnQueue.shift()!;
+        this.spawnMonster(next.level, next.boss);
+        this.spawnTimer = next.boss ? 0 : Math.max(650, 1400 - this.wave * 70);
+      }
     }
 
-    // 몬스터 이동
     for (const m of this.monsters) {
       if (!m.alive) continue;
       const speed = m.speed * (time < m.slowUntil ? 0.5 : 1);
@@ -368,25 +501,26 @@ class DefenseScene extends Phaser.Scene {
       if (m.segment >= PATH_CURVE_POINTS.length - 1) {
         m.alive = false;
         m.container.destroy();
-        this.lives -= 1;
-        this.flashMessage('몬스터가 도착했어요! 목숨 -1');
+        this.lives -= m.livesDamage;
+        this.flashMessage(
+          m.isBoss ? `보스가 성에 들어갔어요! 목숨 -${m.livesDamage}` : '몬스터가 도착했어요! 목숨 -1',
+        );
         this.updateHud();
-        if (this.lives <= 0) this.endGame();
+        if (this.lives <= 0) {
+          this.endGame(false);
+          return;
+        }
       }
     }
 
-    // 타워 공격
     for (const tower of this.towers) {
       if (time < tower.nextShotAt) continue;
+      const stats = towerStats(tower.def, tower.level);
       const target = this.monsters
-        .filter((m) => m.alive && Math.hypot(m.container.x - tower.x, m.container.y - tower.y) <= tower.def.range)
-        .sort(
-          (a, b) =>
-            Math.hypot(a.container.x - tower.x, a.container.y - tower.y) -
-            Math.hypot(b.container.x - tower.x, b.container.y - tower.y),
-        )[0];
+        .filter((m) => m.alive && Math.hypot(m.container.x - tower.x, m.container.y - tower.y) <= stats.range)
+        .sort((a, b) => b.segment - a.segment)[0];
       if (!target) continue;
-      tower.nextShotAt = time + tower.def.fireRateMs;
+      tower.nextShotAt = time + stats.fireRateMs;
       if (tower.sprite) {
         const angle = Math.atan2(target.container.y - tower.y, target.container.x - tower.x);
         tower.sprite.setFrame(warriorFrameForAngle(angle));
@@ -395,10 +529,12 @@ class DefenseScene extends Phaser.Scene {
         .circle(tower.x, tower.y - 14, tower.def.kind === 'mage' ? 8 : 5, tower.def.color)
         .setStrokeStyle(2, 0xffffff)
         .setDepth(80);
-      this.projectiles.push({ circle, target, def: tower.def });
+      this.projectiles.push({
+        circle, target, damage: stats.damage, splash: tower.def.splash,
+        slowMs: stats.slowMs, speed: tower.def.projectileSpeed,
+      });
     }
 
-    // 투사체 이동
     for (const p of this.projectiles) {
       if (!p.target.alive) {
         p.circle.destroy();
@@ -407,10 +543,10 @@ class DefenseScene extends Phaser.Scene {
       const dx = p.target.container.x - p.circle.x;
       const dy = p.target.container.y - p.circle.y;
       const dist = Math.hypot(dx, dy);
-      const step = p.def.projectileSpeed * dt;
+      const step = p.speed * dt;
       if (dist <= step + 6) {
         p.circle.destroy();
-        this.hitMonster(p.target, p.def, time);
+        this.hitMonster(p, time);
       } else {
         p.circle.x += (dx / dist) * step;
         p.circle.y += (dy / dist) * step;
@@ -418,61 +554,90 @@ class DefenseScene extends Phaser.Scene {
     }
     this.projectiles = this.projectiles.filter((p) => p.circle.active);
     this.monsters = this.monsters.filter((m) => m.alive || m.container.active);
-  }
 
-  private hitMonster(target: Monster, def: CardDef, time: number): void {
-    const victims =
-      def.splash > 0
-        ? this.monsters.filter(
-            (m) =>
-              m.alive &&
-              Math.hypot(m.container.x - target.container.x, m.container.y - target.container.y) <= def.splash,
-          )
-        : [target];
-    for (const m of victims) {
-      if (!m.alive) continue;
-      m.hp -= def.damage;
-      if (def.slowMs > 0) m.slowUntil = time + def.slowMs;
-      this.drawHpBar(m);
-      if (m.hp <= 0) {
-        m.alive = false;
-        this.kills += 1;
-        this.gold += 50;
-        const label = this.add
-          .text(m.container.x, m.container.y - 30, '+50', {
-            fontSize: '18px',
-            color: '#ffe066',
-            fontStyle: 'bold',
-          })
-          .setOrigin(0.5)
-          .setDepth(90);
-        this.tweens.add({ targets: label, y: label.y - 34, alpha: 0, duration: 700, onComplete: () => label.destroy() });
-        this.tweens.add({
-          targets: m.container,
-          scale: 0.2,
-          alpha: 0,
-          duration: 220,
-          onComplete: () => m.container.destroy(),
-        });
+    // 웨이브 종료 판정
+    if (
+      this.waveActive &&
+      this.spawnQueue.length === 0 &&
+      this.monsters.every((m) => !m.alive)
+    ) {
+      this.waveActive = false;
+      if (this.wave >= TOTAL_WAVES) {
+        this.endGame(true);
+      } else {
+        this.waveButton.setAlpha(1);
+        this.waveButtonText.setText(`웨이브 ${this.wave + 1} 시작`);
+        this.flashMessage(`웨이브 ${this.wave} 클리어! 배치·업그레이드 후 다음 웨이브를 시작하세요`);
         this.updateHud();
       }
     }
   }
 
-  private endGame(): void {
+  private hitMonster(p: Projectile, time: number): void {
+    const victims =
+      p.splash > 0
+        ? this.monsters.filter(
+            (m) => m.alive && Math.hypot(m.container.x - p.target.container.x, m.container.y - p.target.container.y) <= p.splash,
+          )
+        : [p.target];
+    for (const m of victims) {
+      if (!m.alive) continue;
+      m.hp -= p.damage;
+      if (p.slowMs > 0) m.slowUntil = time + p.slowMs;
+      this.drawHpBar(m);
+      if (m.hp <= 0) {
+        m.alive = false;
+        this.kills += 1;
+        this.gold += m.reward;
+        const label = this.add
+          .text(m.container.x, m.container.y - 34, `+${m.reward}`, {
+            fontSize: m.isBoss ? '26px' : '18px', color: '#ffe066', fontStyle: 'bold',
+          })
+          .setOrigin(0.5)
+          .setDepth(90)
+          .setShadow(1, 1, '#000000', 2);
+        this.tweens.add({ targets: label, y: label.y - 34, alpha: 0, duration: 800, onComplete: () => label.destroy() });
+        this.tweens.add({
+          targets: m.container, scale: 0.2, alpha: 0, duration: 220,
+          onComplete: () => m.container.destroy(),
+        });
+        if (m.isBoss) this.flashMessage('보스 처치! +500 골드');
+        this.updateHud();
+      }
+    }
+  }
+
+  private endGame(won: boolean): void {
     this.gameOver = true;
+    this.closeUpgradePanel();
     this.add.rectangle(W / 2, FIELD_H / 2, W, FIELD_H, 0x000000, 0.55).setDepth(200);
     this.add
-      .text(W / 2, FIELD_H / 2 - 30, '패배', { fontSize: '64px', color: '#ff8a8a', fontStyle: 'bold' })
-      .setOrigin(0.5)
-      .setDepth(201);
-    this.add
-      .text(W / 2, FIELD_H / 2 + 40, `처치 ${this.kills}마리 · 새로고침하면 다시 시작해요`, {
-        fontSize: '22px',
-        color: '#ffffff',
+      .text(W / 2, FIELD_H / 2 - 70, won ? '승리!' : '패배', {
+        fontSize: '68px', color: won ? '#ffe066' : '#ff8a8a', fontStyle: 'bold',
       })
       .setOrigin(0.5)
       .setDepth(201);
+    this.add
+      .text(
+        W / 2,
+        FIELD_H / 2 + 2,
+        won
+          ? `10웨이브를 모두 막았어요 · 처치 ${this.kills}마리 · 남은 목숨 ${this.lives}`
+          : `웨이브 ${this.wave}에서 무너졌어요 · 처치 ${this.kills}마리`,
+        { fontSize: '23px', color: '#ffffff' },
+      )
+      .setOrigin(0.5)
+      .setDepth(201);
+    const bg = this.add
+      .rectangle(W / 2, FIELD_H / 2 + 72, 220, 56, 0xe07b39)
+      .setStrokeStyle(3, 0xffffff)
+      .setDepth(201)
+      .setInteractive({ useHandCursor: true });
+    this.add
+      .text(W / 2, FIELD_H / 2 + 72, '다시 시작', { fontSize: '24px', color: '#ffffff', fontStyle: 'bold' })
+      .setOrigin(0.5)
+      .setDepth(202);
+    bg.on('pointerdown', () => this.scene.restart());
   }
 
   private flashMessage(text: string): void {
@@ -480,10 +645,17 @@ class DefenseScene extends Phaser.Scene {
   }
 
   private updateHud(): void {
-    this.hudText.setText(`골드 ${this.gold}   목숨 ${this.lives}   처치 ${this.kills}`);
+    const remaining = this.spawnQueue.length + this.monsters.filter((m) => m.alive).length;
+    this.hudText.setText(
+      `골드 ${this.gold}   목숨 ${this.lives}   웨이브 ${this.wave}/${TOTAL_WAVES}` +
+        (this.waveActive ? `   남은 몬스터 ${remaining}` : ''),
+    );
     for (const card of this.cardContainers) {
       const def = card.getData('def') as CardDef;
-      card.setAlpha(this.gold >= def.cost ? 1 : 0.45);
+      const affordable = this.gold >= def.cost;
+      card.setAlpha(affordable ? 1 : 0.4);
+      const bg = card.getByName('bg') as Phaser.GameObjects.Rectangle;
+      bg.setFillStyle(affordable ? 0xf7ecd2 : 0x9a9a9a);
     }
   }
 }
