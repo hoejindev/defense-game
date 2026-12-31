@@ -52,9 +52,9 @@ interface CardDef {
 }
 
 const CARDS: CardDef[] = [
-  { kind: 'warrior', name: '전사', cost: 100, color: 0xe05252, range: 115, damage: 34, fireRateMs: 800, projectileSpeed: 520, splash: 0 },
-  { kind: 'archer', name: '궁수', cost: 200, color: 0x4caf7d, range: 195, damage: 13, fireRateMs: 350, projectileSpeed: 640, splash: 0 },
-  { kind: 'mage', name: '마법사', cost: 300, color: 0x7a5fd0, range: 155, damage: 48, fireRateMs: 1600, projectileSpeed: 420, splash: 62 },
+  { kind: 'warrior', name: '전사', cost: 100, color: 0xe05252, range: 115, damage: 30, fireRateMs: 800, projectileSpeed: 520, splash: 0 },
+  { kind: 'archer', name: '궁수', cost: 200, color: 0x4caf7d, range: 195, damage: 15, fireRateMs: 350, projectileSpeed: 640, splash: 0 },
+  { kind: 'mage', name: '마법사', cost: 300, color: 0x7a5fd0, range: 155, damage: 56, fireRateMs: 1600, projectileSpeed: 420, splash: 62 },
 ];
 
 // 업그레이드: 비용은 카드값의 2배씩 (2단계 2배, 3단계 4배)
@@ -157,9 +157,9 @@ function waveComposition(wave: number): number[] {
 }
 
 const MONSTER_STATS = [
-  { hp: 90, speed: 62, radius: 20, color: 0x9be15d, reward: 50 }, // 1레벨 보통
-  { hp: 70, speed: 108, radius: 18, color: 0x8d9db6, reward: 100 }, // 2레벨 빠름
-  { hp: 300, speed: 42, radius: 27, color: 0x9a8f85, reward: 150 }, // 3레벨 단단함
+  { hp: 90, speed: 62, radius: 20, color: 0x9be15d, reward: 25 }, // 1레벨 보통
+  { hp: 70, speed: 108, radius: 18, color: 0x8d9db6, reward: 50 }, // 2레벨 빠름
+  { hp: 300, speed: 42, radius: 27, color: 0x9a8f85, reward: 75 }, // 3레벨 단단함
 ];
 const BOSS_TYPES = [
   { name: '슬라임 킹', color: 0x5da83e },
@@ -186,6 +186,8 @@ class DefenseScene extends Phaser.Scene {
   private selectedTower: Tower | null = null;
   private upgradePanel: Phaser.GameObjects.Container | null = null;
   private gameOver = false;
+  private speedMul = 1;
+  private speedText!: Phaser.GameObjects.Text;
 
   constructor() {
     super('defense');
@@ -239,6 +241,8 @@ class DefenseScene extends Phaser.Scene {
     this.selectedTower = null;
     this.upgradePanel = null;
     this.gameOver = false;
+    this.speedMul = 1;
+    this.clock = 0;
 
     this.add.image(W / 2, FIELD_H / 2, 'map').setDisplaySize(W, 540).setDepth(0);
     this.add
@@ -283,6 +287,19 @@ class DefenseScene extends Phaser.Scene {
       .setSize(190, 52)
       .setInteractive({ useHandCursor: true });
     this.waveButton.on('pointerdown', () => this.startWave());
+    const speedBg = this.add.rectangle(0, 0, 76, 52, 0x4a6b8a).setStrokeStyle(3, 0xffffff);
+    this.speedText = this.add
+      .text(0, 0, '1배속', { fontSize: '19px', color: '#ffffff', fontStyle: 'bold' })
+      .setOrigin(0.5);
+    const speedButton = this.add
+      .container(W - 250, 44, [speedBg, this.speedText])
+      .setDepth(110)
+      .setSize(76, 52)
+      .setInteractive({ useHandCursor: true });
+    speedButton.on('pointerdown', () => {
+      this.speedMul = this.speedMul >= 3 ? 1 : this.speedMul + 1;
+      this.speedText.setText(`${this.speedMul}배속`);
+    });
   }
 
   private startWave(): void {
@@ -449,15 +466,15 @@ class DefenseScene extends Phaser.Scene {
   }
 
   private spawnMonster(level: number, boss: boolean): void {
-    const hpScale = 1 + (this.wave - 1) * 0.28;
+    const hpScale = 1 + (this.wave - 1) * 0.32;
     let hp: number, speed: number, radius: number, color: number, reward: number, livesDamage = 1;
     if (boss) {
       const type = BOSS_TYPES[(this.wave - 1) % 3];
-      hp = Math.round(750 * Math.pow(1.5, this.wave - 1));
+      hp = Math.round(700 * Math.pow(1.42, this.wave - 1));
       speed = 30;
       radius = 32 + this.wave * 2;
       color = type.color;
-      reward = 500;
+      reward = 250;
       livesDamage = 3;
     } else {
       const s = MONSTER_STATS[level - 1];
@@ -500,8 +517,13 @@ class DefenseScene extends Phaser.Scene {
     m.hpBar.fillRect(-w / 2, y, (w * Math.max(m.hp, 0)) / m.maxHp, 6);
   }
 
-  update(time: number, deltaMs: number): void {
+  private clock = 0;
+
+  update(_time: number, deltaMs: number): void {
     if (this.gameOver) return;
+    deltaMs = Math.min(deltaMs, 100) * this.speedMul;
+    this.clock += deltaMs;
+    const time = this.clock;
     const dt = deltaMs / 1000;
 
     if (this.waveActive && this.spawnQueue.length > 0) {
@@ -647,7 +669,7 @@ class DefenseScene extends Phaser.Scene {
           targets: m.container, scale: 0.2, alpha: 0, duration: 220,
           onComplete: () => m.container.destroy(),
         });
-        if (m.isBoss) this.flashMessage('보스 처치! +500 골드');
+        if (m.isBoss) this.flashMessage('보스 처치! +250 골드');
         this.updateHud();
       }
     }
