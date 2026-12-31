@@ -10,13 +10,59 @@ import slimeSheet from './assets/slime';
 import wolfSheet from './assets/wolf';
 import golemSheet from './assets/golem';
 
-const IDLE_KEY: Record<CardKind, string> = { warrior: 'warrior', archer: 'archer', mage: 'mage' };
-const ATTACK_KEY: Record<CardKind, string> = {
-  warrior: 'warrior-attack',
-  archer: 'archer-attack',
-  mage: 'mage-attack',
-};
+import warriorLv2Idle from './assets/warrior-lv2-idle';
+import warriorLv2Attack from './assets/warrior-lv2-attack';
+import warriorLv3Idle from './assets/warrior-lv3-idle';
+import warriorLv3Attack from './assets/warrior-lv3-attack';
+import archerLv2Idle from './assets/archer-lv2-idle';
+import archerLv2Attack from './assets/archer-lv2-attack';
+import archerLv3Idle from './assets/archer-lv3-idle';
+import archerLv3Attack from './assets/archer-lv3-attack';
+import mageLv2Idle from './assets/mage-lv2-idle';
+import mageLv2Attack from './assets/mage-lv2-attack';
+import mageLv3Idle from './assets/mage-lv3-idle';
+import mageLv3Attack from './assets/mage-lv3-attack';
+import bossSlimeKing from './assets/boss-slime-king';
+import bossWolfChief from './assets/boss-wolf-chief';
+import bossGolemGiant from './assets/boss-golem-giant';
+import slimeDefeat from './assets/slime-defeat';
+import wolfDefeat from './assets/wolf-defeat';
+import golemDefeat from './assets/golem-defeat';
+import cardWarriorOn from './assets/card-warrior-on';
+import cardWarriorOff from './assets/card-warrior-off';
+import cardArcherOn from './assets/card-archer-on';
+import cardArcherOff from './assets/card-archer-off';
+import cardMageOn from './assets/card-mage-on';
+import cardMageOff from './assets/card-mage-off';
+import iconGold from './assets/icon-gold';
+import iconLife from './assets/icon-life';
+import iconUpgrade from './assets/icon-upgrade';
+import bgStart from './assets/bg-start';
+import bgVictory from './assets/bg-victory';
+import bgDefeat from './assets/bg-defeat';
+import sfxSword from './assets/sfx-sword';
+import sfxArrow from './assets/sfx-arrow';
+import sfxMagic from './assets/sfx-magic';
+import sfxMonsterDefeat from './assets/sfx-monster-defeat';
+import sfxBossSpawn from './assets/sfx-boss-spawn';
+import sfxVictory from './assets/sfx-victory';
+import sfxDefeat from './assets/sfx-defeat';
+import bgmBattle from './assets/bgm-battle';
+
+function idleKey(kind: CardKind, level: number): string {
+  return `${kind}-lv${level}-idle`;
+}
+function attackKey(kind: CardKind, level: number): string {
+  return `${kind}-lv${level}-attack`;
+}
 const MONSTER_KEY = ['slime', 'wolf', 'golem'];
+const BOSS_KEY = ['boss-slime-king', 'boss-wolf-chief', 'boss-golem-giant'];
+const DEFEAT_KEY = ['slime-defeat', 'wolf-defeat', 'golem-defeat'];
+const SHOOT_SFX: Record<CardKind, string> = {
+  warrior: 'sfx-sword',
+  archer: 'sfx-arrow',
+  mage: 'sfx-magic',
+};
 
 // 디펜스 게임 프로토타입
 // - 피클 쿼터뷰 맵 + 전사 8방향 그림, 궁수·마법사·몬스터는 임시 도형
@@ -92,6 +138,7 @@ interface Monster {
   reward: number;
   livesDamage: number;
   isBoss: boolean;
+  defeatKey: string;
   segment: number;
   slowUntil: number;
   alive: boolean;
@@ -196,32 +243,73 @@ class DefenseScene extends Phaser.Scene {
   preload(): void {
     this.load.image('map', mapImage);
     const frame = { frameWidth: 96, frameHeight: 96 };
-    this.load.spritesheet('warrior', warriorSheet, frame);
-    this.load.spritesheet('archer', archerSheet, frame);
-    this.load.spritesheet('mage', mageSheet, frame);
-    this.load.spritesheet('warrior-attack', warriorAttackSheet, frame);
-    this.load.spritesheet('archer-attack', archerAttackSheet, frame);
-    this.load.spritesheet('mage-attack', mageAttackSheet, frame);
+    this.load.spritesheet('warrior-lv1-idle', warriorSheet, frame);
+    this.load.spritesheet('archer-lv1-idle', archerSheet, frame);
+    this.load.spritesheet('mage-lv1-idle', mageSheet, frame);
+    this.load.spritesheet('warrior-lv1-attack', warriorAttackSheet, frame);
+    this.load.spritesheet('archer-lv1-attack', archerAttackSheet, frame);
+    this.load.spritesheet('mage-lv1-attack', mageAttackSheet, frame);
+    this.load.spritesheet('warrior-lv2-idle', warriorLv2Idle, frame);
+    this.load.spritesheet('warrior-lv2-attack', warriorLv2Attack, frame);
+    this.load.spritesheet('warrior-lv3-idle', warriorLv3Idle, frame);
+    this.load.spritesheet('warrior-lv3-attack', warriorLv3Attack, frame);
+    this.load.spritesheet('archer-lv2-idle', archerLv2Idle, frame);
+    this.load.spritesheet('archer-lv2-attack', archerLv2Attack, frame);
+    this.load.spritesheet('archer-lv3-idle', archerLv3Idle, frame);
+    this.load.spritesheet('archer-lv3-attack', archerLv3Attack, frame);
+    this.load.spritesheet('mage-lv2-idle', mageLv2Idle, frame);
+    this.load.spritesheet('mage-lv2-attack', mageLv2Attack, frame);
+    this.load.spritesheet('mage-lv3-idle', mageLv3Idle, frame);
+    this.load.spritesheet('mage-lv3-attack', mageLv3Attack, frame);
     this.load.spritesheet('slime', slimeSheet, frame);
     this.load.spritesheet('wolf', wolfSheet, frame);
     this.load.spritesheet('golem', golemSheet, frame);
+    const bossFrame = { frameWidth: 192, frameHeight: 192 };
+    this.load.spritesheet('boss-slime-king', bossSlimeKing, bossFrame);
+    this.load.spritesheet('boss-wolf-chief', bossWolfChief, bossFrame);
+    this.load.spritesheet('boss-golem-giant', bossGolemGiant, bossFrame);
+    this.load.image('slime-defeat', slimeDefeat);
+    this.load.image('wolf-defeat', wolfDefeat);
+    this.load.image('golem-defeat', golemDefeat);
+    this.load.image('card-warrior-on', cardWarriorOn);
+    this.load.image('card-warrior-off', cardWarriorOff);
+    this.load.image('card-archer-on', cardArcherOn);
+    this.load.image('card-archer-off', cardArcherOff);
+    this.load.image('card-mage-on', cardMageOn);
+    this.load.image('card-mage-off', cardMageOff);
+    this.load.image('icon-gold', iconGold);
+    this.load.image('icon-life', iconLife);
+    this.load.image('icon-upgrade', iconUpgrade);
+    this.load.image('bg-start', bgStart);
+    this.load.image('bg-victory', bgVictory);
+    this.load.image('bg-defeat', bgDefeat);
+    this.load.audio('sfx-sword', sfxSword);
+    this.load.audio('sfx-arrow', sfxArrow);
+    this.load.audio('sfx-magic', sfxMagic);
+    this.load.audio('sfx-monster-defeat', sfxMonsterDefeat);
+    this.load.audio('sfx-boss-spawn', sfxBossSpawn);
+    this.load.audio('sfx-victory', sfxVictory);
+    this.load.audio('sfx-defeat', sfxDefeat);
+    this.load.audio('bgm', bgmBattle);
   }
 
   private createAttackAnims(): void {
     const durations: Record<CardKind, number> = { warrior: 95, archer: 60, mage: 115 };
-    (Object.keys(ATTACK_KEY) as CardKind[]).forEach((kind) => {
-      for (let dir = 0; dir < 8; dir++) {
-        const key = `${kind}-attack-${dir}`;
-        if (this.anims.exists(key)) continue;
-        this.anims.create({
-          key,
-          frames: this.anims.generateFrameNumbers(ATTACK_KEY[kind], {
-            start: dir * 4,
-            end: dir * 4 + 3,
-          }),
-          frameRate: 1000 / durations[kind],
-          repeat: 0,
-        });
+    (['warrior', 'archer', 'mage'] as CardKind[]).forEach((kind) => {
+      for (let level = 1; level <= 3; level++) {
+        for (let dir = 0; dir < 8; dir++) {
+          const key = `${kind}-lv${level}-attack-${dir}`;
+          if (this.anims.exists(key)) continue;
+          this.anims.create({
+            key,
+            frames: this.anims.generateFrameNumbers(attackKey(kind, level), {
+              start: dir * 4,
+              end: dir * 4 + 3,
+            }),
+            frameRate: 1000 / durations[kind],
+            repeat: 0,
+          });
+        }
       }
     });
   }
@@ -255,8 +343,10 @@ class DefenseScene extends Phaser.Scene {
     g.lineStyle(3, 0x1d2b1f, 1);
     g.lineBetween(0, FIELD_H, W, FIELD_H);
 
+    this.add.image(28, 26, 'icon-gold').setDisplaySize(34, 34).setDepth(100);
+    this.add.image(196, 26, 'icon-life').setDisplaySize(34, 34).setDepth(100);
     this.hudText = this.add
-      .text(16, 12, '', { fontSize: '22px', color: '#ffffff', fontStyle: 'bold' })
+      .text(50, 12, '', { fontSize: '22px', color: '#ffffff', fontStyle: 'bold' })
       .setShadow(1, 1, '#000000', 2)
       .setDepth(100);
     this.messageText = this.add
@@ -272,6 +362,8 @@ class DefenseScene extends Phaser.Scene {
     this.createAttackAnims();
     this.createCards();
     this.createWaveButton();
+    this.createBgmToggle();
+    this.showStartScreen();
     this.updateHud();
     (window as unknown as { __defense: DefenseScene }).__defense = this;
   }
@@ -368,18 +460,22 @@ class DefenseScene extends Phaser.Scene {
 
   private makeCardVisual(def: CardDef): Phaser.GameObjects.GameObject[] {
     const bg = this.add.rectangle(0, 0, 170, 100, 0xf7ecd2).setStrokeStyle(3, def.color).setName('bg');
-    const body = this.add.sprite(-42, -4, IDLE_KEY[def.kind], 0).setDisplaySize(72, 72);
-    const face = this.add.text(-42, -6, '', { fontSize: '1px' });
-    const name = this.add.text(2, -34, def.name, { fontSize: '24px', color: '#333333', fontStyle: 'bold' });
-    const cost = this.add.text(2, 2, `${def.cost} 골드`, { fontSize: '19px', color: '#8a6d1f', fontStyle: 'bold' });
-    const hint = this.add.text(0, 36, '끌어서 배치', { fontSize: '14px', color: '#777777' }).setOrigin(0.5);
-    return [bg, body, face, name, cost, hint];
+    const art = this.add
+      .image(-42, 0, `card-${def.kind}-on`)
+      .setDisplaySize(80, 100)
+      .setName('art');
+    const name = this.add.text(6, -34, def.name, { fontSize: '24px', color: '#333333', fontStyle: 'bold' });
+    const cost = this.add.text(6, 2, `${def.cost} 골드`, { fontSize: '19px', color: '#8a6d1f', fontStyle: 'bold' });
+    const hint = this.add.text(0, 38, '끌어서 배치', { fontSize: '14px', color: '#ffffff', fontStyle: 'bold' })
+      .setOrigin(0.5)
+      .setShadow(1, 1, '#000000', 2);
+    return [bg, art, name, cost, hint];
   }
 
   private makeUnitVisual(def: CardDef): Phaser.GameObjects.GameObject[] {
     const shadow = this.add.ellipse(0, 20, 52, 16, 0x000000, 0.25);
     const sprite = this.add
-      .sprite(0, -18, IDLE_KEY[def.kind], 0)
+      .sprite(0, -18, idleKey(def.kind, 1), 0)
       .setDisplaySize(84, 84)
       .setName('unitSprite');
     return [shadow, sprite];
@@ -435,6 +531,7 @@ class DefenseScene extends Phaser.Scene {
     const buttonBg = this.add
       .rectangle(0, panelY + 28, 190, 34, maxed ? 0x555555 : this.gold >= cost ? 0xe07b39 : 0x777777)
       .setInteractive({ useHandCursor: true });
+    const upgradeIcon = this.add.image(-78, panelY + 28, 'icon-upgrade').setDisplaySize(30, 30);
     const buttonText = this.add
       .text(0, panelY + 28, maxed ? '최고 단계' : `${tower.level + 1}단계로 · ${cost} 골드`, {
         fontSize: '17px', color: '#ffffff', fontStyle: 'bold',
@@ -449,13 +546,15 @@ class DefenseScene extends Phaser.Scene {
       this.gold -= cost;
       tower.level += 1;
       tower.levelText.setText(`★${tower.level}`);
+      if (tower.sprite) tower.sprite.setTexture(idleKey(tower.def.kind, tower.level), 0);
+      this.playSfx('sfx-magic', 0.5);
       if (tower.sprite) tower.sprite.setDisplaySize(76 + tower.level * 8, 76 + tower.level * 8);
       this.flashMessage(`${tower.def.name} ${tower.level}단계 업그레이드 완료!`);
       this.updateHud();
       this.openUpgradePanel(tower);
     });
     this.upgradePanel = this.add
-      .container(tower.x, tower.y, [ring, bg, title, info, buttonBg, buttonText])
+      .container(tower.x, tower.y, [ring, bg, title, info, buttonBg, upgradeIcon, buttonText])
       .setDepth(150);
   }
 
@@ -485,26 +584,26 @@ class DefenseScene extends Phaser.Scene {
       reward = s.reward;
     }
     const [sx, sy] = PATH_POINTS[0];
-    const key = MONSTER_KEY[boss ? (this.wave - 1) % 3 : level - 1];
-    const displaySize = boss ? radius * 3.4 : radius * 3.6;
+    const typeIdx = boss ? (this.wave - 1) % 3 : level - 1;
+    const key = boss ? BOSS_KEY[typeIdx] : MONSTER_KEY[typeIdx];
+    const displaySize = boss ? radius * 3.6 : radius * 3.6;
     const sprite = this.add.sprite(0, -radius * 0.55, key, 6).setDisplaySize(displaySize, displaySize);
     const shadow = this.add.ellipse(0, radius * 0.75, radius * 1.7, radius * 0.5, 0x000000, 0.22);
     const parts: Phaser.GameObjects.GameObject[] = [shadow, sprite];
-    if (boss) {
-      parts.push(
-        this.add.text(0, -radius * 1.9, '👑', { fontSize: '26px' }).setOrigin(0.5),
-      );
-    }
+
     const hpBar = this.add.graphics();
     parts.push(hpBar);
     const container = this.add.container(sx, sy, parts).setDepth(30);
     const monster: Monster = {
       container, sprite, hpBar, radius, hp, maxHp: hp, speed, reward, livesDamage,
-      isBoss: boss, segment: 0, slowUntil: 0, alive: true,
+      isBoss: boss, defeatKey: DEFEAT_KEY[typeIdx], segment: 0, slowUntil: 0, alive: true,
     };
     this.drawHpBar(monster);
     this.monsters.push(monster);
-    if (boss) this.flashMessage(`보스 ${BOSS_TYPES[(this.wave - 1) % 3].name} 등장!`);
+    if (boss) {
+      this.flashMessage(`보스 ${BOSS_TYPES[(this.wave - 1) % 3].name} 등장!`);
+      this.playSfx('sfx-boss-spawn', 0.7);
+    }
   }
 
   private drawHpBar(m: Monster): void {
@@ -588,11 +687,12 @@ class DefenseScene extends Phaser.Scene {
         const angle = Math.atan2(target.container.y - tower.y, target.container.x - tower.x);
         const dir = warriorFrameForAngle(angle);
         const sprite = tower.sprite;
-        sprite.play(`${tower.def.kind}-attack-${dir}`, true);
+        sprite.play(`${tower.def.kind}-lv${tower.level}-attack-${dir}`, true);
         sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
-          sprite.setTexture(IDLE_KEY[tower.def.kind], dir);
+          sprite.setTexture(idleKey(tower.def.kind, tower.level), dir);
         });
       }
+      this.playSfx(SHOOT_SFX[tower.def.kind], 0.3);
       const circle = this.add
         .circle(tower.x, tower.y - 14, tower.def.kind === 'mage' ? 8 : 5, tower.def.color)
         .setStrokeStyle(2, 0xffffff)
@@ -665,8 +765,12 @@ class DefenseScene extends Phaser.Scene {
           .setDepth(90)
           .setShadow(1, 1, '#000000', 2);
         this.tweens.add({ targets: label, y: label.y - 34, alpha: 0, duration: 800, onComplete: () => label.destroy() });
+        m.sprite.setTexture(m.defeatKey);
+        m.sprite.setDisplaySize(m.radius * 3.2, m.radius * 3.2);
+        m.hpBar.clear();
+        this.playSfx('sfx-monster-defeat', 0.35);
         this.tweens.add({
-          targets: m.container, scale: 0.2, alpha: 0, duration: 220,
+          targets: m.container, alpha: 0, duration: 650, delay: 250,
           onComplete: () => m.container.destroy(),
         });
         if (m.isBoss) this.flashMessage('보스 처치! +250 골드');
@@ -678,7 +782,11 @@ class DefenseScene extends Phaser.Scene {
   private endGame(won: boolean): void {
     this.gameOver = true;
     this.closeUpgradePanel();
-    this.add.rectangle(W / 2, FIELD_H / 2, W, FIELD_H, 0x000000, 0.55).setDepth(200);
+    this.add.image(W / 2, FIELD_H / 2, won ? 'bg-victory' : 'bg-defeat')
+      .setDisplaySize(W, 540)
+      .setDepth(200);
+    this.add.rectangle(W / 2, FIELD_H / 2, W, FIELD_H, 0x000000, 0.3).setDepth(200);
+    this.playSfx(won ? 'sfx-victory' : 'sfx-defeat', 0.8);
     this.add
       .text(W / 2, FIELD_H / 2 - 70, won ? '승리!' : '패배', {
         fontSize: '68px', color: won ? '#ffe066' : '#ff8a8a', fontStyle: 'bold',
@@ -708,6 +816,84 @@ class DefenseScene extends Phaser.Scene {
     bg.on('pointerdown', () => this.scene.restart());
   }
 
+  private bgm: Phaser.Sound.BaseSound | null = null;
+  private bgmOn = true;
+  private lastSfxAt: Record<string, number> = {};
+
+  private playSfx(key: string, volume: number): void {
+    const now = this.time.now;
+    if (now - (this.lastSfxAt[key] ?? -999) < 90) return;
+    this.lastSfxAt[key] = now;
+    try {
+      this.sound.play(key, { volume });
+    } catch {
+      // 소리 재생 실패는 무시
+    }
+  }
+
+  private showStartScreen(): void {
+    const parts: Phaser.GameObjects.GameObject[] = [];
+    parts.push(this.add.image(W / 2, H / 2, 'bg-start').setDisplaySize(W, H));
+    parts.push(
+      this.add
+        .text(W / 2, 120, '디펜스 게임', { fontSize: '72px', color: '#ffffff', fontStyle: 'bold' })
+        .setOrigin(0.5)
+        .setShadow(3, 3, '#5a3a1a', 4),
+    );
+    parts.push(
+      this.add
+        .text(W / 2, 196, '카드를 끌어 길 옆에 배치하고 10웨이브를 막아내세요!', {
+          fontSize: '24px', color: '#ffffff', fontStyle: 'bold',
+        })
+        .setOrigin(0.5)
+        .setShadow(2, 2, '#5a3a1a', 3),
+    );
+    const btn = this.add
+      .rectangle(W / 2, 300, 260, 70, 0xe07b39)
+      .setStrokeStyle(4, 0xffffff)
+      .setInteractive({ useHandCursor: true });
+    parts.push(btn);
+    parts.push(
+      this.add
+        .text(W / 2, 300, '게임 시작', { fontSize: '32px', color: '#ffffff', fontStyle: 'bold' })
+        .setOrigin(0.5),
+    );
+    const overlay = this.add.container(0, 0, parts).setDepth(300);
+    btn.on('pointerdown', () => {
+      overlay.destroy();
+      this.startBgm();
+    });
+  }
+
+  private startBgm(): void {
+    if (this.bgm) return;
+    try {
+      this.bgm = this.sound.add('bgm', { loop: true, volume: 0.35 });
+      if (this.bgmOn) this.bgm.play();
+    } catch {
+      this.bgm = null;
+    }
+  }
+
+  private createBgmToggle(): void {
+    const label = this.add
+      .text(0, 0, '🔊', { fontSize: '24px' })
+      .setOrigin(0.5);
+    const bg = this.add.circle(0, 0, 26, 0x4a6b8a).setStrokeStyle(3, 0xffffff);
+    const button = this.add
+      .container(W - 320, 44, [bg, label])
+      .setDepth(110)
+      .setSize(52, 52)
+      .setInteractive({ useHandCursor: true });
+    button.on('pointerdown', () => {
+      this.bgmOn = !this.bgmOn;
+      label.setText(this.bgmOn ? '🔊' : '🔇');
+      if (!this.bgm) this.startBgm();
+      if (this.bgmOn) this.bgm?.play();
+      else this.bgm?.pause();
+    });
+  }
+
   private flashMessage(text: string): void {
     this.messageText.setText(text);
   }
@@ -715,7 +901,7 @@ class DefenseScene extends Phaser.Scene {
   private updateHud(): void {
     const remaining = this.spawnQueue.length + this.monsters.filter((m) => m.alive).length;
     this.hudText.setText(
-      `골드 ${this.gold}   목숨 ${this.lives}   웨이브 ${this.wave}/${TOTAL_WAVES}` +
+      `${this.gold}        ${this.lives}   웨이브 ${this.wave}/${TOTAL_WAVES}` +
         (this.waveActive ? `   남은 몬스터 ${remaining}` : ''),
     );
     for (const card of this.cardContainers) {
@@ -724,6 +910,8 @@ class DefenseScene extends Phaser.Scene {
       card.setAlpha(affordable ? 1 : 0.4);
       const bg = card.getByName('bg') as Phaser.GameObjects.Rectangle;
       bg.setFillStyle(affordable ? 0xf7ecd2 : 0x9a9a9a);
+      const art = card.getByName('art') as Phaser.GameObjects.Image;
+      art.setTexture(`card-${def.kind}-${affordable ? 'on' : 'off'}`);
     }
   }
 }
