@@ -1,6 +1,22 @@
 import Phaser from 'phaser';
 import mapImage from './assets/map';
 import warriorSheet from './assets/warrior-sheet';
+import archerSheet from './assets/archer-idle';
+import mageSheet from './assets/mage-idle';
+import warriorAttackSheet from './assets/warrior-attack';
+import archerAttackSheet from './assets/archer-attack';
+import mageAttackSheet from './assets/mage-attack';
+import slimeSheet from './assets/slime';
+import wolfSheet from './assets/wolf';
+import golemSheet from './assets/golem';
+
+const IDLE_KEY: Record<CardKind, string> = { warrior: 'warrior', archer: 'archer', mage: 'mage' };
+const ATTACK_KEY: Record<CardKind, string> = {
+  warrior: 'warrior-attack',
+  archer: 'archer-attack',
+  mage: 'mage-attack',
+};
+const MONSTER_KEY = ['slime', 'wolf', 'golem'];
 
 // 디펜스 게임 프로토타입
 // - 피클 쿼터뷰 맵 + 전사 8방향 그림, 궁수·마법사·몬스터는 임시 도형
@@ -67,6 +83,7 @@ function upgradeCost(def: CardDef, currentLevel: number): number {
 
 interface Monster {
   container: Phaser.GameObjects.Container;
+  sprite: Phaser.GameObjects.Sprite;
   hpBar: Phaser.GameObjects.Graphics;
   radius: number;
   hp: number;
@@ -176,7 +193,35 @@ class DefenseScene extends Phaser.Scene {
 
   preload(): void {
     this.load.image('map', mapImage);
-    this.load.spritesheet('warrior', warriorSheet, { frameWidth: 128, frameHeight: 128 });
+    const frame = { frameWidth: 96, frameHeight: 96 };
+    this.load.spritesheet('warrior', warriorSheet, frame);
+    this.load.spritesheet('archer', archerSheet, frame);
+    this.load.spritesheet('mage', mageSheet, frame);
+    this.load.spritesheet('warrior-attack', warriorAttackSheet, frame);
+    this.load.spritesheet('archer-attack', archerAttackSheet, frame);
+    this.load.spritesheet('mage-attack', mageAttackSheet, frame);
+    this.load.spritesheet('slime', slimeSheet, frame);
+    this.load.spritesheet('wolf', wolfSheet, frame);
+    this.load.spritesheet('golem', golemSheet, frame);
+  }
+
+  private createAttackAnims(): void {
+    const durations: Record<CardKind, number> = { warrior: 95, archer: 60, mage: 115 };
+    (Object.keys(ATTACK_KEY) as CardKind[]).forEach((kind) => {
+      for (let dir = 0; dir < 8; dir++) {
+        const key = `${kind}-attack-${dir}`;
+        if (this.anims.exists(key)) continue;
+        this.anims.create({
+          key,
+          frames: this.anims.generateFrameNumbers(ATTACK_KEY[kind], {
+            start: dir * 4,
+            end: dir * 4 + 3,
+          }),
+          frameRate: 1000 / durations[kind],
+          repeat: 0,
+        });
+      }
+    });
   }
 
   create(): void {
@@ -220,6 +265,7 @@ class DefenseScene extends Phaser.Scene {
       .setShadow(1, 1, '#000000', 2)
       .setDepth(100);
 
+    this.createAttackAnims();
     this.createCards();
     this.createWaveButton();
     this.updateHud();
@@ -305,14 +351,8 @@ class DefenseScene extends Phaser.Scene {
 
   private makeCardVisual(def: CardDef): Phaser.GameObjects.GameObject[] {
     const bg = this.add.rectangle(0, 0, 170, 100, 0xf7ecd2).setStrokeStyle(3, def.color).setName('bg');
-    const body =
-      def.kind === 'warrior'
-        ? this.add.sprite(-42, -4, 'warrior', 0).setDisplaySize(72, 72)
-        : this.add.circle(-42, -6, 24, def.color).setStrokeStyle(3, 0xffffff);
-    const face =
-      def.kind === 'warrior'
-        ? this.add.text(-42, -6, '', { fontSize: '1px' })
-        : this.add.text(-42, -6, def.name[0], { fontSize: '22px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5);
+    const body = this.add.sprite(-42, -4, IDLE_KEY[def.kind], 0).setDisplaySize(72, 72);
+    const face = this.add.text(-42, -6, '', { fontSize: '1px' });
     const name = this.add.text(2, -34, def.name, { fontSize: '24px', color: '#333333', fontStyle: 'bold' });
     const cost = this.add.text(2, 2, `${def.cost} 골드`, { fontSize: '19px', color: '#8a6d1f', fontStyle: 'bold' });
     const hint = this.add.text(0, 36, '끌어서 배치', { fontSize: '14px', color: '#777777' }).setOrigin(0.5);
@@ -321,13 +361,11 @@ class DefenseScene extends Phaser.Scene {
 
   private makeUnitVisual(def: CardDef): Phaser.GameObjects.GameObject[] {
     const shadow = this.add.ellipse(0, 20, 52, 16, 0x000000, 0.25);
-    if (def.kind === 'warrior') {
-      const sprite = this.add.sprite(0, -18, 'warrior', 0).setDisplaySize(84, 84).setName('unitSprite');
-      return [shadow, sprite];
-    }
-    const body = this.add.circle(0, 0, 26, def.color).setStrokeStyle(3, 0xffffff);
-    const face = this.add.text(0, 0, def.name[0], { fontSize: '24px', color: '#ffffff', fontStyle: 'bold' }).setOrigin(0.5);
-    return [shadow, body, face];
+    const sprite = this.add
+      .sprite(0, -18, IDLE_KEY[def.kind], 0)
+      .setDisplaySize(84, 84)
+      .setName('unitSprite');
+    return [shadow, sprite];
   }
 
   private canPlace(x: number, y: number): boolean {
@@ -394,7 +432,7 @@ class DefenseScene extends Phaser.Scene {
       this.gold -= cost;
       tower.level += 1;
       tower.levelText.setText(`★${tower.level}`);
-      if (tower.sprite) tower.sprite.setDisplaySize(84 + tower.level * 8, 84 + tower.level * 8);
+      if (tower.sprite) tower.sprite.setDisplaySize(76 + tower.level * 8, 76 + tower.level * 8);
       this.flashMessage(`${tower.def.name} ${tower.level}단계 업그레이드 완료!`);
       this.updateHud();
       this.openUpgradePanel(tower);
@@ -430,24 +468,21 @@ class DefenseScene extends Phaser.Scene {
       reward = s.reward;
     }
     const [sx, sy] = PATH_POINTS[0];
-    const body = this.add
-      .circle(0, 0, radius, color)
-      .setStrokeStyle(boss ? 5 : 3, boss ? 0xffd24a : 0x3a4a2a);
-    const eyeL = this.add.circle(-radius * 0.35, -radius * 0.2, boss ? 5 : 3.5, 0x222222);
-    const eyeR = this.add.circle(radius * 0.35, -radius * 0.2, boss ? 5 : 3.5, 0x222222);
-    const mouth = this.add.arc(0, radius * 0.25, radius * 0.35, 15, 165, false).setStrokeStyle(2.5, 0x222222);
-    const parts: Phaser.GameObjects.GameObject[] = [body, eyeL, eyeR, mouth];
+    const key = MONSTER_KEY[boss ? (this.wave - 1) % 3 : level - 1];
+    const displaySize = boss ? radius * 3.4 : radius * 3.6;
+    const sprite = this.add.sprite(0, -radius * 0.55, key, 6).setDisplaySize(displaySize, displaySize);
+    const shadow = this.add.ellipse(0, radius * 0.75, radius * 1.7, radius * 0.5, 0x000000, 0.22);
+    const parts: Phaser.GameObjects.GameObject[] = [shadow, sprite];
     if (boss) {
-      const crown = this.add
-        .text(0, -radius - 16, '👑', { fontSize: '26px' })
-        .setOrigin(0.5);
-      parts.push(crown);
+      parts.push(
+        this.add.text(0, -radius * 1.9, '👑', { fontSize: '26px' }).setOrigin(0.5),
+      );
     }
     const hpBar = this.add.graphics();
     parts.push(hpBar);
     const container = this.add.container(sx, sy, parts).setDepth(30);
     const monster: Monster = {
-      container, hpBar, radius, hp, maxHp: hp, speed, reward, livesDamage,
+      container, sprite, hpBar, radius, hp, maxHp: hp, speed, reward, livesDamage,
       isBoss: boss, segment: 0, slowUntil: 0, alive: true,
     };
     this.drawHpBar(monster);
@@ -457,7 +492,7 @@ class DefenseScene extends Phaser.Scene {
 
   private drawHpBar(m: Monster): void {
     const w = m.radius * 2;
-    const y = -m.radius - (m.isBoss ? 30 : 14);
+    const y = -m.radius * 1.55 - (m.isBoss ? 26 : 8);
     m.hpBar.clear();
     m.hpBar.fillStyle(0x333333, 0.8);
     m.hpBar.fillRect(-w / 2, y, w, 6);
@@ -498,6 +533,12 @@ class DefenseScene extends Phaser.Scene {
         }
       }
       m.container.setDepth(30 + m.container.y / 10);
+      if (m.segment < PATH_CURVE_POINTS.length - 1) {
+        const next = PATH_CURVE_POINTS[Math.min(m.segment + 6, PATH_CURVE_POINTS.length - 1)];
+        const angle = Math.atan2(next.y - m.container.y, next.x - m.container.x);
+        m.sprite.setFrame(warriorFrameForAngle(angle));
+      }
+      m.sprite.y = -m.radius * 0.55 + Math.sin(time / 130 + m.segment) * 2;
       if (m.segment >= PATH_CURVE_POINTS.length - 1) {
         m.alive = false;
         m.container.destroy();
@@ -523,7 +564,12 @@ class DefenseScene extends Phaser.Scene {
       tower.nextShotAt = time + stats.fireRateMs;
       if (tower.sprite) {
         const angle = Math.atan2(target.container.y - tower.y, target.container.x - tower.x);
-        tower.sprite.setFrame(warriorFrameForAngle(angle));
+        const dir = warriorFrameForAngle(angle);
+        const sprite = tower.sprite;
+        sprite.play(`${tower.def.kind}-attack-${dir}`, true);
+        sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+          sprite.setTexture(IDLE_KEY[tower.def.kind], dir);
+        });
       }
       const circle = this.add
         .circle(tower.x, tower.y - 14, tower.def.kind === 'mage' ? 8 : 5, tower.def.color)
