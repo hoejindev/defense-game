@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import mapImage from './assets/map';
+import warriorSheet from './assets/warrior-sheet';
 
 // 디펜스 게임 프로토타입 (임시 도형 버전)
 // - 몬스터가 구불구불한 길을 따라 이동
@@ -9,17 +11,31 @@ const W = 960;
 const H = 640;
 const FIELD_H = 520; // 카드 영역 위쪽
 
-// 길 중심선 좌표 (시작점 -> 끝점)
+// 길 중심선 좌표 (피클 쿼터뷰 맵 그림에 맞춤, 왼쪽 아래에서 성문까지)
 const PATH_POINTS: Array<[number, number]> = [
-  [-40, 110],
-  [200, 110],
-  [200, 300],
-  [470, 300],
-  [470, 140],
-  [720, 140],
-  [720, 400],
-  [1000, 400],
+  [-40, 433],
+  [96, 406],
+  [230, 373],
+  [365, 368],
+  [480, 390],
+  [557, 427],
+  [614, 368],
+  [605, 292],
+  [528, 244],
+  [413, 211],
+  [326, 168],
+  [346, 114],
+  [461, 87],
+  [614, 93],
+  [749, 130],
+  [864, 125],
+  [900, 125],
 ];
+
+// 곡선으로 부드럽게 이은 길 (몬스터 이동과 배치 거리 계산에 사용)
+const PATH_CURVE_POINTS = new Phaser.Curves.Spline(
+  PATH_POINTS.map(([x, y]) => new Phaser.Math.Vector2(x, y)),
+).getPoints(220);
 
 type CardKind = 'warrior' | 'archer' | 'mage';
 
@@ -58,6 +74,7 @@ interface Tower {
   x: number;
   y: number;
   nextShotAt: number;
+  sprite: Phaser.GameObjects.Sprite | null;
 }
 
 interface Projectile {
@@ -79,12 +96,20 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
 
 function distToPath(x: number, y: number): number {
   let best = Infinity;
-  for (let i = 0; i < PATH_POINTS.length - 1; i++) {
-    const [ax, ay] = PATH_POINTS[i];
-    const [bx, by] = PATH_POINTS[i + 1];
-    best = Math.min(best, distToSegment(x, y, ax, ay, bx, by));
+  for (let i = 0; i < PATH_CURVE_POINTS.length - 1; i++) {
+    const a = PATH_CURVE_POINTS[i];
+    const b = PATH_CURVE_POINTS[i + 1];
+    best = Math.min(best, distToSegment(x, y, a.x, a.y, b.x, b.y));
   }
   return best;
+}
+
+// 전사 8방향 프레임: 시트 순서 S, SW, W, NW, N, NE, E, SE
+function warriorFrameForAngle(angleRad: number): number {
+  const deg = Phaser.Math.RadToDeg(angleRad); // E=0, S=90, W=180, N=-90
+  const order = [6, 7, 0, 1, 2, 3, 4, 5]; // E, SE, S, SW, W, NW, N, NE
+  const sector = Math.round(deg / 45);
+  return order[((sector % 8) + 8) % 8];
 }
 
 class DefenseScene extends Phaser.Scene {
@@ -103,6 +128,11 @@ class DefenseScene extends Phaser.Scene {
 
   constructor() {
     super('defense');
+  }
+
+  preload(): void {
+    this.load.image('map', mapImage);
+    this.load.spritesheet('warrior', warriorSheet, { frameWidth: 128, frameHeight: 128 });
   }
 
   create(): void {
@@ -127,31 +157,14 @@ class DefenseScene extends Phaser.Scene {
   }
 
   private drawField(): void {
-    const g = this.add.graphics();
-    // 풀밭 (체크 무늬)
-    const tile = 48;
-    for (let y = 0; y < FIELD_H; y += tile) {
-      for (let x = 0; x < W; x += tile) {
-        const even = (x / tile + y / tile) % 2 === 0;
-        g.fillStyle(even ? 0x7fbf5a : 0x74b350, 1);
-        g.fillRect(x, y, tile, tile);
-      }
-    }
-    // 길
-    g.lineStyle(72, 0xc9a86a, 1);
-    g.beginPath();
-    g.moveTo(PATH_POINTS[0][0], PATH_POINTS[0][1]);
-    for (const [x, y] of PATH_POINTS.slice(1)) g.lineTo(x, y);
-    g.strokePath();
-    g.lineStyle(58, 0xdec084, 1);
-    g.beginPath();
-    g.moveTo(PATH_POINTS[0][0], PATH_POINTS[0][1]);
-    for (const [x, y] of PATH_POINTS.slice(1)) g.lineTo(x, y);
-    g.strokePath();
-    // 시작 / 끝 표시
-    this.add.text(8, 34, '몬스터 출발 →', { fontSize: '15px', color: '#5a3a1a', fontStyle: 'bold' });
-    this.add.text(W - 128, 448, '도착 지점 (목숨 -1)', { fontSize: '15px', color: '#7a1f1f', fontStyle: 'bold' });
+    // 피클 쿼터뷰 맵 (960x540 그림을 필드 높이에 맞춰 위아래 살짝 잘라 표시)
+    this.add.image(W / 2, FIELD_H / 2, 'map').setDisplaySize(W, 540).setDepth(0);
+    this.add
+      .text(10, FIELD_H - 34, '몬스터 출발 →', { fontSize: '15px', color: '#5a3a1a', fontStyle: 'bold' })
+      .setShadow(1, 1, '#ffffff', 2)
+      .setDepth(5);
     // 카드 영역 배경
+    const g = this.add.graphics().setDepth(4);
     g.fillStyle(0x2e4028, 1);
     g.fillRect(0, FIELD_H, W, H - FIELD_H);
     g.lineStyle(3, 0x1d2b1f, 1);
@@ -221,12 +234,20 @@ class DefenseScene extends Phaser.Scene {
       .rectangle(x, y, 170, 100, 0xf7ecd2)
       .setStrokeStyle(3, def.color)
       .setName('bg');
-    const body = this.add.circle(x - 42, y - 6, 24, def.color).setStrokeStyle(3, 0xffffff);
-    const face = this.add.text(x - 42, y - 6, def.name[0], {
-      fontSize: '22px',
-      color: '#ffffff',
-      fontStyle: 'bold',
-    }).setOrigin(0.5);
+    const body =
+      def.kind === 'warrior'
+        ? this.add.sprite(x - 42, y - 4, 'warrior', 0).setDisplaySize(72, 72)
+        : this.add.circle(x - 42, y - 6, 24, def.color).setStrokeStyle(3, 0xffffff);
+    const face =
+      def.kind === 'warrior'
+        ? this.add.text(x - 42, y - 6, '', { fontSize: '1px' })
+        : this.add
+            .text(x - 42, y - 6, def.name[0], {
+              fontSize: '22px',
+              color: '#ffffff',
+              fontStyle: 'bold',
+            })
+            .setOrigin(0.5);
     const name = this.add.text(x + 2, y - 34, def.name, {
       fontSize: '24px',
       color: '#333333',
@@ -243,6 +264,10 @@ class DefenseScene extends Phaser.Scene {
 
   private makeUnitVisual(def: CardDef): Phaser.GameObjects.GameObject[] {
     const shadow = this.add.ellipse(0, 20, 52, 16, 0x000000, 0.25);
+    if (def.kind === 'warrior') {
+      const sprite = this.add.sprite(0, -18, 'warrior', 0).setDisplaySize(84, 84).setName('unitSprite');
+      return [shadow, sprite];
+    }
     const body = this.add.circle(0, 0, 26, def.color).setStrokeStyle(3, 0xffffff);
     const face = this.add
       .text(0, 0, def.name[0], { fontSize: '24px', color: '#ffffff', fontStyle: 'bold' })
@@ -254,7 +279,7 @@ class DefenseScene extends Phaser.Scene {
     if (x < 34 || x > W - 34 || y < 34 || y > FIELD_H - 30) return false;
     const d = distToPath(x, y);
     // 길 바로 옆: 길 가장자리(중심선에서 36) 밖, 너무 멀지 않게
-    if (d < 46 || d > 125) return false;
+    if (d < 44 || d > 125) return false;
     return this.towers.every((t) => Math.hypot(t.x - x, t.y - y) > 58);
   }
 
@@ -263,7 +288,8 @@ class DefenseScene extends Phaser.Scene {
     const unit = this.add.container(x, y, this.makeUnitVisual(def)).setDepth(20 + y / 10);
     unit.setScale(0.6);
     this.tweens.add({ targets: unit, scale: 1, duration: 160, ease: 'Back.easeOut' });
-    this.towers.push({ def, x, y, nextShotAt: 0 });
+    const sprite = unit.getByName('unitSprite') as Phaser.GameObjects.Sprite | null;
+    this.towers.push({ def, x, y, nextShotAt: 0, sprite });
     this.flashMessage(`${def.name} 배치 완료!`);
     this.updateHud();
   }
@@ -323,8 +349,8 @@ class DefenseScene extends Phaser.Scene {
       if (!m.alive) continue;
       const speed = m.speed * (time < m.slowUntil ? 0.5 : 1);
       let move = speed * dt;
-      while (move > 0 && m.segment < PATH_POINTS.length - 1) {
-        const [tx, ty] = PATH_POINTS[m.segment + 1];
+      while (move > 0 && m.segment < PATH_CURVE_POINTS.length - 1) {
+        const { x: tx, y: ty } = PATH_CURVE_POINTS[m.segment + 1];
         const dx = tx - m.container.x;
         const dy = ty - m.container.y;
         const dist = Math.hypot(dx, dy);
@@ -339,7 +365,7 @@ class DefenseScene extends Phaser.Scene {
         }
       }
       m.container.setDepth(30 + m.container.y / 10);
-      if (m.segment >= PATH_POINTS.length - 1) {
+      if (m.segment >= PATH_CURVE_POINTS.length - 1) {
         m.alive = false;
         m.container.destroy();
         this.lives -= 1;
@@ -361,6 +387,10 @@ class DefenseScene extends Phaser.Scene {
         )[0];
       if (!target) continue;
       tower.nextShotAt = time + tower.def.fireRateMs;
+      if (tower.sprite) {
+        const angle = Math.atan2(target.container.y - tower.y, target.container.x - tower.x);
+        tower.sprite.setFrame(warriorFrameForAngle(angle));
+      }
       const circle = this.add
         .circle(tower.x, tower.y - 14, tower.def.kind === 'mage' ? 8 : 5, tower.def.color)
         .setStrokeStyle(2, 0xffffff)
